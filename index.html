@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wake-on-LAN</title>
+<style>
+  :root {
+    --bg: #f5f6fa; --card: #ffffff; --text: #1b1d27; --muted: #6a6f80;
+    --accent: #4f46e5; --accent-text: #ffffff; --line: #e3e5ee; --danger: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12141c; --card: #1b1e29; --text: #eceef6; --muted: #959bb0;
+      --accent: #7c83ff; --accent-text: #10121a; --line: #2a2e3d; --danger: #ff7a6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  main { max-width: 600px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.3rem; margin: 4px 0 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; }
+  .dev { display: flex; align-items: center; gap: 10px; }
+  .dev .info { flex: 1; min-width: 0; }
+  .dev .name { font-weight: 650; overflow-wrap: anywhere; }
+  .dev .sub { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .6; cursor: default; }
+  button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); padding: 10px 12px; }
+  button.danger { background: transparent; color: var(--danger); border: 1px solid var(--line); padding: 10px 12px; }
+  .msg { text-align: center; color: var(--muted); padding: 28px 12px; }
+  .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  input { font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  label { display: block; font-size: .85rem; color: var(--muted); margin: 10px 0 4px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  code.code { display: block; font-size: 1.05rem; letter-spacing: .06em; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); overflow-wrap: anywhere; margin-top: 10px; }
+  small.hint { color: var(--muted); display: block; margin-top: 8px; }
+  dialog { border: 1px solid var(--line); border-radius: 16px; padding: 18px; background: var(--card); color: var(--text); width: min(92vw, 400px); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; text-align: center; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wake-on-LAN</h1>
+
+  <div id="list"><div class="msg">Yükleniyor…</div></div>
+  <div class="row"><button id="add">+ Cihaz ekle</button></div>
+
+  <div class="card" style="margin-top:18px">
+    <details id="acct">
+      <summary>Hesabım</summary>
+      <label>Hesap kodun</label>
+      <code class="code" id="code">…</code>
+      <div class="row"><button class="ghost" id="copy">Kodu kopyala</button></div>
+      <small class="hint">Bu kod senin cihaz listeni açar. Başkasıyla paylaşma. Kaybedersen cihazlarına ulaşamazsın, bir yere kaydet.
+        Chrome Remote Desktop eklentisine de bu kodu gireceksin.</small>
+      <label for="otherCode">Başka bir tarayıcıdan geliyorsan kodunu gir</label>
+      <input id="otherCode" autocomplete="off" spellcheck="false">
+      <div class="row"><button class="ghost" id="useCode">Bu kodu kullan</button></div>
+    </details>
+  </div>
+
+  <small class="hint">Her cihazın kendi PIN'i vardır; ilk kullanımda sorulur ve yalnızca bu tarayıcıda saklanır.
+    Uyandırma için evinde router'da UDP port yönlendirme ve bir DDNS adresi gerekir.</small>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="form">
+    <h2 id="dlgTitle" style="margin:0 0 4px;font-size:1.1rem">Cihaz ekle</h2>
+    <label for="fName">Ad (Chrome Remote Desktop'ta görünen cihaz adı)</label>
+    <input id="fName" required maxlength="60">
+    <label for="fMac">MAC adresi</label>
+    <input id="fMac" required placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters">
+    <label for="fHost">Ev adresi (DDNS adresi veya public IP)</label>
+    <input id="fHost" required placeholder="evim.duckdns.org" autocapitalize="none" spellcheck="false">
+    <label for="fPort">UDP port</label>
+    <input id="fPort" value="9" inputmode="numeric">
+    <label for="fPin" id="pinLabel">Bu cihazın WOL PIN'i (en az 4 karakter)</label>
+    <input id="fPin" type="password" autocomplete="new-password">
+    <div class="actions">
+      <button type="button" class="ghost" id="cancel">Vazgeç</button>
+      <button type="submit">Kaydet</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+(function () {
+  var FN = '/.netlify/functions/wol';
+  var CODE_KEY = 'wol_code_v2';
+  var $ = function (id) { return document.getElementById(id); };
+
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+
+  var code = lsGet(CODE_KEY) || '';
+  var devices = [];
+  var editingName = null;
+
+  var timer;
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(timer); timer = setTimeout(function () { t.classList.remove('show'); }, 3000);
+  }
+
+  function api(action, payload) {
+    var body = { action: action, code: code };
+    for (var k in (payload || {})) body[k] = payload[k];
+    return fetch(FN, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { var e = new Error(j.error || ('Hata ' + r.status)); e.status = r.status; throw e; }
+        return j;
+      });
+    });
+  }
+
+  function showCode() { $('code').textContent = code || '—'; }
+
+  function renderMessage(text) {
+    var m = document.createElement('div'); m.className = 'msg'; m.textContent = text;
+    $('list').textContent = ''; $('list').appendChild(m);
+  }
+
+  function render() {
+    var list = $('list'); list.textContent = '';
+    if (!devices.length) { renderMessage('Henüz cihaz yok. "Cihaz ekle" ile başla.'); return; }
+    devices.forEach(function (d) {
+      var card = document.createElement('div'); card.className = 'card dev';
+      var info = document.createElement('div'); info.className = 'info';
+      var n = document.createElement('div'); n.className = 'name'; n.textContent = d.name;
+      var s = document.createElement('div'); s.className = 'sub'; s.textContent = d.mac + ' • ' + d.host + ':' + d.port;
+      info.appendChild(n); info.appendChild(s);
+
+      var wake = document.createElement('button'); wake.textContent = 'WOL';
+      wake.addEventListener('click', function () { wakeDevice(d.name, wake); });
+
+      var edit = document.createElement('button'); edit.className = 'ghost'; edit.textContent = '✎';
+      edit.setAttribute('aria-label', 'Düzenle');
+      edit.addEventListener('click', function () { openDialog(d); });
+
+      var del = document.createElement('button'); del.className = 'danger'; del.textContent = '✕';
+      del.setAttribute('aria-label', 'Sil');
+      del.addEventListener('click', function () {
+        if (!confirm('"' + d.name + '" silinsin mi?')) return;
+        api('delete', { name: d.name }).then(function (j) {
+          lsDel('wol_pin:' + d.name); devices = j.devices; render(); toast('Silindi');
+        }).catch(function (e) { toast(e.message); });
+      });
+
+      card.appendChild(info); card.appendChild(wake); card.appendChild(edit); card.appendChild(del);
+      list.appendChild(card);
+    });
+  }
+
+  function wakeDevice(name, btn) {
+    var k = 'wol_pin:' + name;
+    var pin = lsGet(k);
+    if (!pin) {
+      pin = window.prompt('"' + name + '" için WOL PIN:');
+      if (!pin) return;
+    }
+    btn.disabled = true;
+    api('wake', { name: name, pin: pin }).then(function () {
+      lsSet(k, pin); toast(name + ': uyandırma paketi gönderildi');
+    }).catch(function (e) {
+      if (e.status === 401) lsDel(k);
+      toast(name + ': ' + e.message);
+    }).then(function () { btn.disabled = false; });
+  }
+
+  function loadList() {
+    return api('list').then(function (j) { devices = j.devices; render(); })
+      .catch(function (e) {
+        if (e.status === 404) { renderMessage('Bu kodla hesap bulunamadı. "Hesabım" bölümünden doğru kodu gir.'); $('acct').open = true; }
+        else renderMessage('Yüklenemedi: ' + e.message);
+      });
+  }
+
+  function init() {
+    showCode();
+    if (code) return loadList();
+    return api('register').then(function (j) {
+      code = j.code; lsSet(CODE_KEY, code); showCode(); return loadList();
+    }).catch(function (e) { renderMessage('Hesap oluşturulamadı: ' + e.message); });
+  }
+
+  // ----- Hesap -----
+  $('copy').addEventListener('click', function () {
+    if (navigator.clipboard) navigator.clipboard.writeText(code).then(function () { toast('Kod kopyalandı'); }, function () { toast('Kopyalanamadı, elle seç'); });
+    else toast('Kopyalanamadı, elle seç');
+  });
+  $('useCode').addEventListener('click', function () {
+    var c = $('otherCode').value.trim();
+    if (!c) return;
+    var old = code; code = c;
+    api('list').then(function (j) {
+      lsSet(CODE_KEY, code); devices = j.devices; showCode(); render(); toast('Hesap değiştirildi'); $('otherCode').value = '';
+    }).catch(function (e) { code = old; toast(e.message); });
+  });
+
+  // ----- Cihaz ekle / düzenle -----
+  var dlg = $('dlg');
+  function openDialog(d) {
+    editingName = d ? d.name : null;
+    $('dlgTitle').textContent = d ? 'Cihazı düzenle' : 'Cihaz ekle';
+    $('fName').value = d ? d.name : '';
+    $('fMac').value = d ? d.mac : '';
+    $('fHost').value = d ? d.host : '';
+    $('fPort').value = d ? d.port : 9;
+    $('fPin').value = '';
+    $('fPin').required = !d;
+    $('pinLabel').textContent = d ? 'Yeni PIN (boş bırakırsan değişmez)' : 'Bu cihazın WOL PIN\'i (en az 4 karakter)';
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  function closeDialog() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+
+  $('add').addEventListener('click', function () { openDialog(null); });
+  $('cancel').addEventListener('click', closeDialog);
+  $('form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var device = {
+      name: $('fName').value.trim(), mac: $('fMac').value.trim(),
+      host: $('fHost').value.trim(), port: $('fPort').value.trim() || '9', pin: $('fPin').value
+    };
+    var payload = { device: device };
+    if (editingName) payload.oldName = editingName;
+    api('save', payload).then(function (j) {
+      if (device.pin) lsSet('wol_pin:' + device.name, device.pin);
+      if (editingName && editingName !== device.name) lsDel('wol_pin:' + editingName);
+      devices = j.devices; render(); closeDialog(); toast('Kaydedildi');
+    }).catch(function (e) { toast(e.message); });
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>
